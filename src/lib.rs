@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use opentelemetry_proto::{
     tonic::collector::logs::v1::{
         ExportLogsServiceRequest, logs_service_client::LogsServiceClient,
@@ -23,20 +25,49 @@ use tonic::{codec::CompressionEncoding, transport::Channel};
 
 use crate::retry::export_with_retry;
 
+pub trait Runtime: Clone + Send + Sync + 'static {
+    /// Spawn a new task or thread, which executes the given future.
+    ///
+    /// # Note
+    ///
+    /// This is mainly used to run batch span processing in the background. Note, that the function
+    /// does not return a handle. OpenTelemetry will use a different way to wait for the future to
+    /// finish when the caller shuts down.
+    ///
+    /// At the moment, the shutdown happens by blocking the
+    /// current thread. This means runtime implementations need to make sure they can still execute
+    /// the given future even if the main thread is blocked.
+    fn spawn<F>(&self, future: F)
+    where
+        F: Future<Output = ()> + Send + 'static;
+
+    /// Return a future that resolves after the specified [Duration].
+    fn delay(&self, duration: Duration) -> impl Future<Output = ()> + Send + 'static;
+}
+
 /// OtlpLogsExporter is a log exporter for OpenTelemetry that uses Tonic to send
 /// logs to a collector.
 ///
 /// It allows you to specify a retry policy for retrying failed requests based
 /// on whether the Otel errors are retryable or not.
-#[derive(Debug)]
-pub struct OtlpLogsExporter {
+pub struct OtlpLogsExporter<R> {
+    runtime: R,
     client: Mutex<LogsServiceClient<Channel>>,
     retry_policy: RetryPolicy,
     resource: ResourceAttributesWithSchema,
 }
 
-impl OtlpLogsExporter {
-    pub async fn with_default_retry(endpoint: &str) -> Result<Self, Error> {
+impl<R> std::fmt::Debug for OtlpLogsExporter<R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OtlpLogsExporter").finish()
+    }
+}
+
+impl<R> OtlpLogsExporter<R>
+where
+    R: Runtime,
+{
+    pub async fn with_default_retry(runtime: R, endpoint: &str) -> Result<Self, Error> {
         let retry_policy = RetryPolicy {
             max_retries: 3,
             initial_delay_ms: 100,
@@ -44,25 +75,26 @@ impl OtlpLogsExporter {
             jitter_ms: 100,
         };
 
-        Self::new(endpoint, retry_policy).await
+        Self::new(runtime, endpoint, retry_policy).await
     }
 
-    pub fn with_channel(channel: Channel, retry_policy: RetryPolicy) -> Self {
+    pub fn with_channel(runtime: R, channel: Channel, retry_policy: RetryPolicy) -> Self {
         let client = LogsServiceClient::new(channel)
             .send_compressed(CompressionEncoding::Zstd)
             .accept_compressed(CompressionEncoding::Zstd);
 
         Self {
+            runtime,
             retry_policy,
             client: Mutex::new(client),
             resource: Default::default(),
         }
     }
 
-    pub async fn new(endpoint: &str, retry_policy: RetryPolicy) -> Result<Self, Error> {
+    pub async fn new(runtime: R, endpoint: &str, retry_policy: RetryPolicy) -> Result<Self, Error> {
         let channel_builder = Channel::from_shared(endpoint.to_string())?;
         let channel = channel_builder.connect().await?;
-        Ok(Self::with_channel(channel, retry_policy))
+        Ok(Self::with_channel(runtime, channel, retry_policy))
     }
 
     /// Export a single logs request.
@@ -71,18 +103,34 @@ impl OtlpLogsExporter {
     /// retry policy.
     pub async fn send_request(&mut self, request: ExportLogsServiceRequest) -> Result<(), Error> {
         let mut client = self.client.lock().await;
-        export_with_retry(&mut client, &self.retry_policy, &request).await
+        export_with_retry(
+            self.runtime.clone(),
+            &mut client,
+            &self.retry_policy,
+            &request,
+        )
+        .await
     }
 }
 
-impl LogExporter for OtlpLogsExporter {
+impl<R> LogExporter for OtlpLogsExporter<R>
+where
+    R: Runtime,
+{
     async fn export(&self, batch: LogBatch<'_>) -> OTelSdkResult {
         let resource_logs = group_logs_by_resource_and_scope(batch, &self.resource);
         let request = ExportLogsServiceRequest { resource_logs };
 
         let mut client = self.client.lock().await;
 
-        match export_with_retry(&mut client, &self.retry_policy, &request).await {
+        match export_with_retry(
+            self.runtime.clone(),
+            &mut client,
+            &self.retry_policy,
+            &request,
+        )
+        .await
+        {
             Ok(_) => Ok(()),
             Err(error) => Err(OTelSdkError::InternalFailure(format!(
                 "export error: {error:?}"
