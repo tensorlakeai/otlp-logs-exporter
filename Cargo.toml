@@ -13,3 +13,7 @@ tokio = { version = "1.49.0", default-features = false, features = ["time"] }
 tonic = { version = "0.14.2", features = ["zstd", "tls-aws-lc"] }
 tonic-types = "0.14.2"
 tracing = "0.1.44"
+
+[features]
+rt-tokio = ["tokio/time"]
+rt-std-multi-threading = []

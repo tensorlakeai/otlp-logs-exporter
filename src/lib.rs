@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use opentelemetry_proto::{
     tonic::collector::logs::v1::{
         ExportLogsServiceRequest, logs_service_client::LogsServiceClient,
@@ -14,6 +12,8 @@ use error::Error;
 pub use opentelemetry_proto;
 
 pub mod retry;
+pub mod runtime;
+
 use opentelemetry_sdk::{
     Resource,
     error::{OTelSdkError, OTelSdkResult},
@@ -24,26 +24,7 @@ use tokio::sync::Mutex;
 use tonic::{codec::CompressionEncoding, transport::Channel};
 
 use crate::retry::export_with_retry;
-
-pub trait Runtime: Clone + Send + Sync + 'static {
-    /// Spawn a new task or thread, which executes the given future.
-    ///
-    /// # Note
-    ///
-    /// This is mainly used to run batch span processing in the background. Note, that the function
-    /// does not return a handle. OpenTelemetry will use a different way to wait for the future to
-    /// finish when the caller shuts down.
-    ///
-    /// At the moment, the shutdown happens by blocking the
-    /// current thread. This means runtime implementations need to make sure they can still execute
-    /// the given future even if the main thread is blocked.
-    fn spawn<F>(&self, future: F)
-    where
-        F: Future<Output = ()> + Send + 'static;
-
-    /// Return a future that resolves after the specified [Duration].
-    fn delay(&self, duration: Duration) -> impl Future<Output = ()> + Send + 'static;
-}
+use crate::runtime::Runtime;
 
 /// OtlpLogsExporter is a log exporter for OpenTelemetry that uses Tonic to send
 /// logs to a collector.
