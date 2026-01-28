@@ -29,7 +29,7 @@ check: nightly-toolchain
 
 [doc('Build Rust components')]
 build:
-    cargo build
+    cargo build --all-features
 
 [doc('Clean Rust components')]
 clean:
@@ -37,12 +37,12 @@ clean:
 
 [doc('Test Rust components')]
 test:
-    cargo nextest run
+    cargo nextest run --all-features
 
 [doc('Run Clippy on all Rust packages, marking warnings as errors')]
 lint:
-    cargo clippy --no-deps -- -D warnings
+    cargo clippy --no-deps --all-features -- -D warnings
 
 [doc('Try to automatically fix Clippy problems')]
 lint-fix:
-    cargo clippy --no-deps --fix --allow-dirty
+    cargo clippy --no-deps --fix --allow-dirty --all-features
