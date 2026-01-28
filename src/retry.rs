@@ -12,7 +12,7 @@ use tonic::transport::Channel;
 use tonic_types::StatusExt;
 use tracing::{error, warn};
 
-use crate::error::Error;
+use crate::{Runtime, error::Error};
 
 /// Classification of errors for retry purposes.
 #[derive(Debug, Clone, PartialEq)]
@@ -100,6 +100,7 @@ fn classify_grpc_error(grpc_code: tonic::Code, retry_info_seconds: Option<u64>) 
 }
 
 pub async fn export_with_retry(
+    runtime: impl Runtime,
     client: &mut LogsServiceClient<Channel>,
     policy: &RetryPolicy,
     request: &ExportLogsServiceRequest,
@@ -129,7 +130,9 @@ pub async fn export_with_retry(
                         );
                         let jitter = generate_jitter(policy.jitter_ms);
                         let delay_with_jitter = std::cmp::min(delay + jitter, policy.max_delay_ms);
-                        sleep(Duration::from_millis(delay_with_jitter)).await;
+                        runtime
+                            .delay(Duration::from_millis(delay_with_jitter))
+                            .await;
                         delay = std::cmp::min(delay * 2, policy.max_delay_ms); // Exponential backoff
                     }
                     RetryErrorType::Throttled(server_delay) if attempt < policy.max_retries => {
