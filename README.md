@@ -1,5 +1,8 @@
 # Otlp Logs Exporter
 
+> :warning: **DEPRECATED**
+> This code lives now in https://github.com/tensorlakeai/indexify/tree/main/crates/otel-logs-sdk
+
 A very specialized Open Telemetry Logs exporter for usage at Tensorlake.
 
 The main use case for this exporter is to support retries and exponential backoff sending events to an OpenTelemetry collector. The main SDK does not have a release with this support yet.
